@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="km">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Map-Khmer • Live GPS រួមគ្នា</title>
+    <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@v10.3.1/ol.css" />
+    <script src="https://cdn.jsdelivr.net/npm/ol@v10.3.1/dist/ol.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Kantumruy Pro', sans-serif; }
+        body { width: 100vw; height: 100vh; overflow: hidden; display: flex; flex-direction: column; background: #ecf5f0; }
+        .top-bar { background: linear-gradient(135deg, #00695C, #10ac84); color: #fff; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; z-index: 10; box-shadow: 0 2px 10px rgba(0,0,0,0.2); }
+        #liveMap { flex: 1; width: 100%; }
+        .members-bar { background: #fff; padding: 8px 10px; display: flex; gap: 8px; overflow-x: auto; border-top: 2px solid #10ac84; z-index: 10; }
+        .member-chip { background: #f2fbf6; border: 1.5px solid #10ac84; border-radius: 10px; padding: 6px 10px; font-size: 12px; font-weight: 700; color: #00695C; white-space: nowrap; cursor: pointer; flex-shrink: 0; }
+        .member-chip small { display: block; font-size: 10px; color: #555; font-weight: 600; }
+        .btn-action { background: rgba(255,255,255,0.22); border: 1px solid #fff; color: #fff; padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <div class="top-bar">
+        <div>
+            <div style="font-weight:800; font-size:15px;">📡 Map-Khmer Live GPS</div>
+            <div id="roomStatus" style="font-size:11px; color:#ffeaa7;">កំពុងភ្ជាប់បន្ទប់...</div>
+        </div>
+        <button class="btn-action" onclick="fitAllMembers()">🗺️ មើលទាំងអស់</button>
+    </div>
+
+    <div id="liveMap"></div>
+    <div class="members-bar" id="membersBar">
+        <div class="member-chip">⏳ កំពុងរង់ចាំសញ្ញា GPS...</div>
+    </div>
+
+    <script>
+        // ✅ Link Firebase Realtime Database របស់អ្នក (បានដាក់ស្រេច)
+        const FIREBASE_DB_URL = "https://map-khmer-live-default-rtdb.asia-southeast1.firebasedatabase.app";
+
+        const params = new URLSearchParams(window.location.search);
+        const ROOM_ID = (params.get('room') || 'demo_room').replace(/[^a-zA-Z0-9_-]/g, '');
+        const MY_ID = localStorage.getItem('mk_live_uid') || ('u_' + Math.random().toString(36).slice(2, 8));
+        localStorage.setItem('mk_live_uid', MY_ID);
+
+        let MY_NAME = localStorage.getItem('mk_live_uname') || '';
+        if (!MY_NAME) {
+            MY_NAME = prompt('សូមដាក់ឈ្មោះរបស់អ្នក (ដើម្បីឱ្យមិត្តភក្តិស្គាល់លើផែនទី):', 'មិត្តភក្តិ') || 'មិត្តភក្តិ';
+            localStorage.setItem('mk_live_uname', MY_NAME.trim());
+        }
+
+        let myLat = 11.5564, myLon = 104.9282, mySpeed = 0, hasMyGps = false;
+        let lastPushMs = 0;
+        let allMembersData = {};
+        let hasFittedOnce = false;
+
+        const olView = new ol.View({
+            center: ol.proj.fromLonLat([myLon, myLat]),
+            zoom: 15
+        });
+
+        const pinsSource = new ol.source.Vector();
+        const map = new ol.Map({
+            target: 'liveMap',
+            view: olView,
+            controls: [],
+            layers: [
+                new ol.layer.Tile({
+                    source: new ol.source.XYZ({
+                        url: 'https://mt{0-3}.google.com/vt/lyrs=m&hl=km&gl=KH&x={x}&y={y}&z={z}&scale=2',
+                        tilePixelRatio: 2,
+                        crossOrigin: null
+                    })
+                }),
+                new ol.layer.Vector({ source: pinsSource, zIndex: 50 })
+            ]
+        });
+
+        function calcMeters(lat1, lon1, lat2, lon2) {
+            const R = 6371000;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.pow(Math.sin(dLat / 2), 2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.pow(Math.sin(dLon / 2), 2);
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        // ១. ចាប់ GPS របស់អ្នកបើក Link ហើយបាញ់ឡើង Firebase ដូចគ្នា (ឱ្យគ្រប់គ្នាឃើញរំកិលទៅវិញទៅមក)
+        if (navigator.geolocation) {
+            navigator.geolocation.watchPosition((pos) => {
+                myLat = pos.coords.latitude;
+                myLon = pos.coords.longitude;
+                mySpeed = Math.max(0, Math.round((pos.coords.speed || 0) * 3.6));
+                hasMyGps = true;
+                if (Date.now() - lastPushMs >= 2000) {
+                    pushMyGpsToFirebase();
+                }
+            }, () => {
+                document.getElementById('roomStatus').innerText = '⚠️ សូមបើក GPS ដើម្បីឱ្យគេឃើញទីតាំងអ្នក';
+            }, { enableHighAccuracy: true, maximumAge: 1500 });
+        }
+
+        async function pushMyGpsToFirebase() {
+            if (!hasMyGps) return;
+            lastPushMs = Date.now();
+            try {
+                await fetch(`${FIREBASE_DB_URL}/rooms/${ROOM_ID}/${MY_ID}.json`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: MY_NAME,
+                        lat: myLat,
+                        lon: myLon,
+                        speed: mySpeed,
+                        role: 'friend',
+                        ts: Date.now()
+                    })
+                });
+            } catch (e) {}
+        }
+
+        // ២. ទាញទីតាំងមនុស្សទាំងអស់ក្នុងបន្ទប់រៀងរាល់ 2.5 វិនាទីម្ដង
+        async function fetchAllMembersFromFirebase() {
+            try {
+                const res = await fetch(`${FIREBASE_DB_URL}/rooms/${ROOM_ID}.json`);
+                if (!res.ok) return;
+                const data = await res.json();
+                const bar = document.getElementById('membersBar');
+
+                if (!data || typeof data !== 'object') {
+                    pinsSource.clear();
+                    bar.innerHTML = '<div class="member-chip">⏳ មិនទាន់មានសញ្ញា GPS ក្នុងបន្ទប់នេះទេ</div>';
+                    document.getElementById('roomStatus').innerText = `បន្ទប់៖ ${ROOM_ID} • 0 នាក់`;
+                    return;
+                }
+
+                const now = Date.now();
+                allMembersData = {};
+                pinsSource.clear();
+                bar.innerHTML = '';
+
+                let activeCount = 0;
+                Object.keys(data).forEach(uid => {
+                    const u = data[uid];
+                    // បង្ហាញតែអ្នកដែល Online ក្នុងរយៈពេល ៥ នាទីចុងក្រោយ
+                    if (!u || !u.lat || !u.lon || (now - (u.ts || 0)) > 300000) return;
+                    activeCount++;
+                    allMembersData[uid] = u;
+
+                    const isMe = (uid === MY_ID);
+                    const isHost = (u.role === 'host');
+                    const color = isMe ? '#10ac84' : (isHost ? '#0984e3' : '#e67e22');
+                    const icon = isHost ? '🚗' : (isMe ? '🟢' : '👤');
+
+                    const feat = new ol.Feature(new ol.geom.Point(ol.proj.fromLonLat([u.lon, u.lat])));
+                    feat.setStyle(new ol.style.Style({
+                        image: new ol.style.Circle({
+                            radius: isMe ? 11 : 10,
+                            fill: new ol.style.Fill({ color: color }),
+                            stroke: new ol.style.Stroke({ color: '#ffffff', width: 3 })
+                        }),
+                        text: new ol.style.Text({
+                            text: `${icon} ${u.name}${u.speed >= 4 ? ` (${u.speed} km/h)` : ''}`,
+                            offsetY: -20,
+                            font: 'bold 12px "Kantumruy Pro", sans-serif',
+                            fill: new ol.style.Fill({ color: '#1e272e' }),
+                            stroke: new ol.style.Stroke({ color: '#ffffff', width: 4 })
+                        })
+                    }));
+                    pinsSource.addFeature(feat);
+
+                    let distTxt = isMe ? 'ទីតាំងរបស់អ្នក' : '';
+                    if (!isMe && hasMyGps) {
+                        const dM = Math.round(calcMeters(myLat, myLon, u.lat, u.lon));
+                        distTxt = dM >= 1000 ? `ចម្ងាយ ${(dM / 1000).toFixed(1)} km` : `ចម្ងាយ ${dM} m`;
+                    }
+
+                    const chip = document.createElement('div');
+                    chip.className = 'member-chip';
+                    chip.style.borderColor = color;
+                    chip.innerHTML = `${icon} ${u.name} <small>${distTxt}${u.eta ? ' • ' + u.eta : ''}</small>`;
+                    chip.onclick = () => {
+                        olView.animate({ center: ol.proj.fromLonLat([u.lon, u.lat]), zoom: 17, duration: 400 });
+                    };
+                    bar.appendChild(chip);
+                });
+
+                if (activeCount === 0) {
+                    bar.innerHTML = '<div class="member-chip">⏳ កំពុងរង់ចាំសញ្ញា GPS...</div>';
+                }
+
+                document.getElementById('roomStatus').innerText = `បន្ទប់៖ ${ROOM_ID} • កំពុង Online ${activeCount} នាក់`;
+                if (!hasFittedOnce && activeCount > 0) {
+                    hasFittedOnce = true;
+                    fitAllMembers();
+                }
+            } catch (e) {}
+        }
+
+        function fitAllMembers() {
+            const feats = pinsSource.getFeatures();
+            if (feats.length === 1) {
+                olView.animate({ center: feats[0].getGeometry().getCoordinates(), zoom: 16.5, duration: 400 });
+            } else if (feats.length > 1) {
+                olView.fit(pinsSource.getExtent(), { padding: [60, 60, 60, 60], duration: 500, maxZoom: 17 });
+            }
+        }
+
+        setInterval(fetchAllMembersFromFirebase, 2500);
+        setInterval(pushMyGpsToFirebase, 3000);
+        fetchAllMembersFromFirebase();
+    </script>
+</body>
+</html>
