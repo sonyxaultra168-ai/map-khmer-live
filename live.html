@@ -84,7 +84,6 @@
             overflow: hidden;
             border: 2px solid #10ac84;
             box-shadow: 0 18px 42px rgba(0, 105, 92, 0.34);
-            transform: translateY(0);
             animation: mkPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
         }
         .mk-modal-header {
@@ -250,10 +249,13 @@
         const shortTag = MY_ID.replace(/^u_/, '').toUpperCase().slice(-4);
         const AUTO_NAME = `អ្នកប្រើ #${shortTag}`;
 
-        let MY_NAME = (localStorage.getItem('mk_live_uname') || '').trim();
+        let MY_NAME = (localStorage.getItem('mk_live_uname') || sessionStorage.getItem('mk_live_uname') || '').trim();
         if (!MY_NAME) {
             MY_NAME = AUTO_NAME;
-            localStorage.setItem('mk_live_uname', MY_NAME);
+            try {
+                localStorage.setItem('mk_live_uname', MY_NAME);
+                sessionStorage.setItem('mk_live_uname', MY_NAME);
+            } catch (e) {}
         }
 
         let _mkToastTimer = null;
@@ -290,24 +292,45 @@
         }
 
         function openNameModal() {
+            const modal = document.getElementById('nameModal');
             const input = document.getElementById('nameInput');
-            input.value = MY_NAME.startsWith('អ្នកប្រើ #') ? '' : MY_NAME;
-            document.getElementById('nameModal').style.display = 'flex';
-            setTimeout(() => input.focus(), 60);
+            if (!modal || !input) return;
+            const currentSaved = (localStorage.getItem('mk_live_uname') || sessionStorage.getItem('mk_live_uname') || MY_NAME || '').trim();
+            input.value = currentSaved.startsWith('អ្នកប្រើ #') ? '' : currentSaved;
+            modal.style.display = 'flex';
+            modal.style.zIndex = '100001';
+            setTimeout(() => {
+                try { input.focus(); input.select(); } catch (e) {}
+            }, 80);
         }
 
         function closeNameModal() {
-            document.getElementById('nameModal').style.display = 'none';
+            const modal = document.getElementById('nameModal');
+            if (modal) modal.style.display = 'none';
         }
 
-        function saveCustomName() {
-            const val = (document.getElementById('nameInput').value || '').trim();
-            MY_NAME = val || AUTO_NAME;
-            localStorage.setItem('mk_live_uname', MY_NAME);
+        async function saveCustomName() {
+            const input = document.getElementById('nameInput');
+            const raw = input ? input.value : '';
+            const cleaned = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+            const nextName = cleaned || AUTO_NAME;
+
+            MY_NAME = nextName;
+            try {
+                localStorage.setItem('mk_live_uname', nextName);
+                sessionStorage.setItem('mk_live_uname', nextName);
+            } catch (e) {}
+
+            const statusEl = document.getElementById('roomStatus');
+            if (statusEl) {
+                statusEl.innerText = statusEl.innerText.replace(/•[^•]*$/, `• ${nextName}`);
+            }
+
             closeNameModal();
-            showMkToast(`✅ បានរក្សាឈ្មោះ៖ ${MY_NAME}`);
-            if (hasMyGps) pushMyGpsToFirebase();
-            fetchAllMembersFromFirebase();
+            showMkToast(`✅ បានដូរឈ្មោះទៅជា៖ ${nextName}`);
+
+            await pushMyGpsToFirebase(true);
+            setTimeout(() => { fetchAllMembersFromFirebase(); }, 350);
         }
 
         let myLat = 11.5564, myLon = 104.9282, mySpeed = 0, hasMyGps = false;
@@ -361,21 +384,22 @@
             }, { enableHighAccuracy: true, maximumAge: 1500 });
         }
 
-        async function pushMyGpsToFirebase() {
-            if (!hasMyGps) return;
+        async function pushMyGpsToFirebase(forceNameOnly = false) {
+            if (!hasMyGps && !forceNameOnly) return;
             lastPushMs = Date.now();
+            const payload = {
+                name: MY_NAME,
+                lat: hasMyGps ? myLat : 11.5564,
+                lon: hasMyGps ? myLon : 104.9282,
+                speed: hasMyGps ? mySpeed : 0,
+                role: 'friend',
+                ts: Date.now()
+            };
             try {
                 await fetch(`${FIREBASE_DB_URL}/rooms/${ROOM_ID}/${MY_ID}.json`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        name: MY_NAME,
-                        lat: myLat,
-                        lon: myLon,
-                        speed: mySpeed,
-                        role: 'friend',
-                        ts: Date.now()
-                    })
+                    body: JSON.stringify(payload)
                 });
             } catch (e) {}
         }
@@ -390,7 +414,7 @@
                 if (!data || typeof data !== 'object') {
                     pinsSource.clear();
                     bar.innerHTML = '<div class="member-chip">⏳ មិនទាន់មានសញ្ញា GPS ក្នុងបន្ទប់នេះទេ</div>';
-                    document.getElementById('roomStatus').innerText = `បន្ទប់៖ ${ROOM_ID} • 0 នាក់`;
+                    document.getElementById('roomStatus').innerText = `បន្ទប់៖ ${ROOM_ID} • 0 នាក់ • ${MY_NAME}`;
                     return;
                 }
 
@@ -412,7 +436,9 @@
                     const isHost = (u.role === 'host');
                     const color = isMe ? '#10ac84' : (isHost ? '#0984e3' : '#e67e22');
                     const icon = isHost ? '🚗' : (isMe ? '🟢' : '👤');
-                    const labelName = (u.name && u.name.trim()) ? u.name.trim() : `អ្នកប្រើ #${uid.slice(-4).toUpperCase()}`;
+                    const labelName = isMe
+                        ? MY_NAME
+                        : ((u.name && u.name.trim()) ? u.name.trim() : `អ្នកប្រើ #${uid.slice(-4).toUpperCase()}`);
 
                     let lat = parseFloat(u.lat);
                     let lon = parseFloat(u.lon);
@@ -477,7 +503,6 @@
             }
         }
 
-        // អនុញ្ញាតឱ្យ index.html ឬ script ផ្សេងហៅផ្ទាំងស្អាតជំនួស confirm()
         window.mkConfirmLiveRoom = showMkConfirm;
 
         setInterval(fetchAllMembersFromFirebase, 2500);
