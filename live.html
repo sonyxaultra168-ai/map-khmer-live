@@ -208,10 +208,9 @@
     <div class="mk-toast" id="mkToast"></div>
     <div id="liveMap"></div>
     <div class="members-bar" id="membersBar">
-        <div class="member-chip">⏳ កំពុងរង់ចាំសញ្ញា GPS...</div>
+        <div class="member-chip">⏳ កំពុងភ្ជាប់ទៅបន្ទប់ Live...</div>
     </div>
 
-    <!-- ផ្ទាំងជូនដំណឹងពេលម្ចាស់ Map-Khmer បិទ Live -->
     <div id="roomClosedBanner">
         <div class="mk-modal-card" style="border-color:#e74c3c; text-align:center;">
             <div class="mk-modal-header" style="background:linear-gradient(135deg,#c0392b,#e74c3c);">
@@ -246,6 +245,7 @@
 
     <script>
         const FIREBASE_DB_URL = "https://map-khmer-live-default-rtdb.asia-southeast1.firebasedatabase.app";
+        const OFFLINE_TIMEOUT_MS = 12000; // 12 វិនាទី (ខ្វែងចោលបាត់ភ្លាម មានសេវាវិញភ្ជាប់អូតូ)
 
         const params = new URLSearchParams(window.location.search);
         const ROOM_ID = (params.get('room') || 'demo_room').replace(/[^a-zA-Z0-9_-]/g, '');
@@ -280,7 +280,7 @@
         try { MY_NAME = (localStorage.getItem('mk_live_uname') || '').trim(); } catch (e) {}
         if (!MY_NAME) MY_NAME = AUTO_NAME;
 
-        let selectedUid = MY_ID;
+        let selectedUid = 'host_me';
         let myLat = 11.5564, myLon = 104.9282, mySpeed = 0, hasMyGps = false;
         let lastPushMs = 0;
         let allMembersData = {};
@@ -288,6 +288,8 @@
         let isRoomActiveConfirmed = false;
         let isRoomClosed = false;
         let geoWatchId = null;
+        let fetchIntervalId = null;
+        let pushIntervalId = null;
 
         let _mkToastTimer = null;
         function showMkToast(msg) {
@@ -303,8 +305,8 @@
             if (isRoomClosed) return;
             isRoomClosed = true;
             isRoomActiveConfirmed = false;
-            clearInterval(fetchIntervalId);
-            clearInterval(pushIntervalId);
+            if (fetchIntervalId) clearInterval(fetchIntervalId);
+            if (pushIntervalId) clearInterval(pushIntervalId);
             if (geoWatchId !== null && navigator.geolocation) {
                 try { navigator.geolocation.clearWatch(geoWatchId); } catch (e) {}
             }
@@ -416,11 +418,7 @@
                 if (isRoomActiveConfirmed && Date.now() - lastPushMs >= 2000) {
                     pushMyGpsToFirebase();
                 }
-            }, () => {
-                if (!isRoomClosed) {
-                    document.getElementById('roomStatus').innerText = `⚠️ រង់ចាំ GPS • ${ROOM_ID}`;
-                }
-            }, { enableHighAccuracy: true, maximumAge: 1500 });
+            }, () => {}, { enableHighAccuracy: true, maximumAge: 1500 });
         }
 
         async function pushMyGpsToFirebase(forceNameOnly = false) {
@@ -454,17 +452,20 @@
             if (isRoomClosed) return;
             try {
                 const res = await fetch(`${FIREBASE_DB_URL}/rooms/${ROOM_ID}.json`);
-                if (!res.ok) return;
+                if (!res.ok) {
+                    document.getElementById('roomStatus').innerText = `📡 កំពុងភ្ជាប់ឡើងវិញ...`;
+                    return;
+                }
                 const data = await res.json();
-                const now = Date.now();
 
-                // ⏹️ បើបន្ទប់ត្រូវបានលុប ឬ Host (host_me) បានបិទ Live ➔ បញ្ឈប់ Link នេះភ្លាមៗ!
-                if (!data || typeof data !== 'object' || !data.host_me || (now - (data.host_me.ts || 0)) > 25000) {
+                // ⏹️ បើម្ចាស់ Map-Khmer ចុច «⏹️ បិទ Live» (លុបបន្ទប់ = null ឬគ្មាន host_me) ➔ បិទ Link ភ្លាម!
+                if (!data || typeof data !== 'object' || !data.host_me) {
                     shutdownClosedRoom();
                     return;
                 }
 
                 isRoomActiveConfirmed = true;
+                const now = Date.now();
                 const bar = document.getElementById('membersBar');
                 allMembersData = {};
                 pinsSource.clear();
@@ -475,13 +476,15 @@
 
                 Object.keys(data).forEach(uid => {
                     const u = data[uid];
-                    // ⏱️ កាត់អ្នកដែលបិទ Tab/ដាច់សញ្ញាលើស ១២ វិនាទីចេញភ្លាមៗ
-                    if (!u || !u.lat || !u.lon || (now - (u.ts || 0)) > 12000) return;
+                    if (!u || !u.lat || !u.lon) return;
+                    // Host ត្រូវបង្ហាញជានិច្ច (ទោះដាច់សេវាមួយភ្លែត) ឯមិត្តភក្តិកាត់ចោលបើដាច់លើស 30 វិនាទី
+                    if (uid !== 'host_me' && (now - (u.ts || 0)) > OFFLINE_TIMEOUT_MS) return;
+
                     activeCount++;
                     allMembersData[uid] = u;
 
                     const isMe = (uid === MY_ID);
-                    const isHost = (u.role === 'host');
+                    const isHost = (u.role === 'host' || uid === 'host_me');
                     const isSelected = (uid === selectedUid);
                     const color = isSelected ? '#e67e22' : (isMe ? '#10ac84' : (isHost ? '#0984e3' : '#6c5ce7'));
                     const icon = isHost ? '🚗' : (isMe ? '🟢' : '👤');
@@ -543,7 +546,9 @@
                     hasFittedOnce = true;
                     fitAllMembers();
                 }
-            } catch (e) {}
+            } catch (e) {
+                document.getElementById('roomStatus').innerText = `📡 ដាច់អ៊ីនធឺណិត...`;
+            }
         }
 
         function fitAllMembers() {
@@ -557,8 +562,8 @@
         }
 
         window.addEventListener('resize', () => { try { map.updateSize(); } catch (e) {} });
-        const fetchIntervalId = setInterval(fetchAllMembersFromFirebase, 2500);
-        const pushIntervalId = setInterval(pushMyGpsToFirebase, 3000);
+        fetchIntervalId = setInterval(fetchAllMembersFromFirebase, 2500);
+        pushIntervalId = setInterval(pushMyGpsToFirebase, 3000);
         fetchAllMembersFromFirebase();
     </script>
 </body>
