@@ -8,43 +8,306 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@v10.3.1/ol.css" />
     <script src="https://cdn.jsdelivr.net/npm/ol@v10.3.1/dist/ol.js"></script>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Kantumruy Pro', sans-serif; }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Kantumruy Pro', sans-serif; -webkit-tap-highlight-color: transparent; }
         body { width: 100vw; height: 100vh; overflow: hidden; display: flex; flex-direction: column; background: #ecf5f0; }
-        .top-bar { background: linear-gradient(135deg, #00695C, #10ac84); color: #fff; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; z-index: 10; box-shadow: 0 2px 10px rgba(0,0,0,0.2); }
+
+        .top-bar {
+            background: linear-gradient(135deg, #00695C 0%, #10ac84 62%, #f39c12 100%);
+            color: #fff;
+            padding: 10px 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            z-index: 10;
+            box-shadow: 0 3px 12px rgba(0, 105, 92, 0.32);
+        }
+        .top-actions { display: flex; gap: 6px; flex-shrink: 0; }
         #liveMap { flex: 1; width: 100%; }
-        .members-bar { background: #fff; padding: 8px 10px; display: flex; gap: 8px; overflow-x: auto; border-top: 2px solid #10ac84; z-index: 10; }
-        .member-chip { background: #f2fbf6; border: 1.5px solid #10ac84; border-radius: 10px; padding: 6px 10px; font-size: 12px; font-weight: 700; color: #00695C; white-space: nowrap; cursor: pointer; flex-shrink: 0; }
+
+        .members-bar {
+            background: #ffffff;
+            padding: 8px 10px;
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            border-top: 2px solid #10ac84;
+            z-index: 10;
+        }
+        .member-chip {
+            background: #f2fbf6;
+            border: 1.5px solid #10ac84;
+            border-radius: 11px;
+            padding: 6px 11px;
+            font-size: 12px;
+            font-weight: 700;
+            color: #00695C;
+            white-space: nowrap;
+            cursor: pointer;
+            flex-shrink: 0;
+            box-shadow: 0 2px 6px rgba(16, 172, 132, 0.12);
+        }
         .member-chip small { display: block; font-size: 10px; color: #555; font-weight: 600; }
-        .btn-action { background: rgba(255,255,255,0.22); border: 1px solid #fff; color: #fff; padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
+
+        .btn-action {
+            background: rgba(255, 255, 255, 0.22);
+            border: 1.5px solid rgba(255, 255, 255, 0.75);
+            color: #fff;
+            padding: 5px 10px;
+            border-radius: 9px;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+        }
+        .btn-action:active { transform: scale(0.97); background: rgba(255, 255, 255, 0.35); }
+
+        /* ✨ Map-Khmer Custom Alert / Modal Theme */
+        .mk-modal-backdrop {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 35, 30, 0.56);
+            backdrop-filter: blur(5px);
+            z-index: 9999;
+            align-items: center;
+            justify-content: center;
+            padding: 18px;
+            animation: mkFadeIn 0.18s ease-out;
+        }
+        .mk-modal-card {
+            background: linear-gradient(180deg, #ffffff 0%, #f6fcfa 100%);
+            width: 100%;
+            max-width: 356px;
+            border-radius: 20px;
+            overflow: hidden;
+            border: 2px solid #10ac84;
+            box-shadow: 0 18px 42px rgba(0, 105, 92, 0.34);
+            transform: translateY(0);
+            animation: mkPopIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .mk-modal-header {
+            background: linear-gradient(135deg, #00695C 0%, #10ac84 65%, #f39c12 100%);
+            color: #ffffff;
+            padding: 12px 16px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 15px;
+            font-weight: 700;
+        }
+        .mk-modal-badge {
+            background: rgba(255, 255, 255, 0.22);
+            border: 1px solid rgba(255, 255, 255, 0.5);
+            border-radius: 999px;
+            padding: 2px 9px;
+            font-size: 10.5px;
+            font-weight: 700;
+        }
+        .mk-modal-body { padding: 16px; }
+        .mk-modal-desc {
+            font-size: 13px;
+            line-height: 1.55;
+            color: #2c3e50;
+            margin-bottom: 12px;
+        }
+        .mk-modal-input {
+            width: 100%;
+            padding: 11px 13px;
+            border: 2px solid #a3e4d7;
+            background: #ffffff;
+            border-radius: 12px;
+            font-size: 14px;
+            font-weight: 600;
+            color: #00695C;
+            margin-bottom: 14px;
+            outline: none;
+            transition: border-color 0.15s, box-shadow 0.15s;
+        }
+        .mk-modal-input:focus {
+            border-color: #10ac84;
+            box-shadow: 0 0 0 3px rgba(16, 172, 132, 0.18);
+        }
+        .mk-modal-btns { display: flex; gap: 9px; }
+        .mk-btn-cancel {
+            flex: 1;
+            background: #eef5f2;
+            color: #4b6584;
+            border: 1.5px solid #cfd8dc;
+            padding: 10px 12px;
+            border-radius: 11px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .mk-btn-primary {
+            flex: 1.3;
+            background: linear-gradient(135deg, #00695C 0%, #10ac84 100%);
+            color: #ffffff;
+            border: none;
+            padding: 10px 14px;
+            border-radius: 11px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            box-shadow: 0 6px 16px rgba(16, 172, 132, 0.32);
+        }
+        .mk-btn-danger {
+            flex: 1.3;
+            background: linear-gradient(135deg, #d35400 0%, #e74c3c 100%);
+            color: #ffffff;
+            border: none;
+            padding: 10px 14px;
+            border-radius: 11px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            box-shadow: 0 6px 16px rgba(231, 76, 60, 0.28);
+        }
+        .mk-toast {
+            display: none;
+            position: fixed;
+            top: 62px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: linear-gradient(135deg, #00695C, #10ac84);
+            color: #fff;
+            border: 1.5px solid #f39c12;
+            border-radius: 12px;
+            padding: 8px 14px;
+            font-size: 12px;
+            font-weight: 700;
+            z-index: 10000;
+            box-shadow: 0 8px 22px rgba(0, 105, 92, 0.35);
+            white-space: nowrap;
+        }
+        @keyframes mkFadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes mkPopIn { from { opacity: 0; transform: scale(0.94) translateY(8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
     </style>
 </head>
 <body>
     <div class="top-bar">
-        <div>
+        <div style="min-width:0;">
             <div style="font-weight:800; font-size:15px;">📡 Map-Khmer Live GPS</div>
-            <div id="roomStatus" style="font-size:11px; color:#ffeaa7;">កំពុងភ្ជាប់បន្ទប់...</div>
+            <div id="roomStatus" style="font-size:11px; color:#ffeaa7; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">កំពុងភ្ជាប់បន្ទប់...</div>
         </div>
-        <button class="btn-action" onclick="fitAllMembers()">🗺️ មើលទាំងអស់</button>
+        <div class="top-actions">
+            <button class="btn-action" onclick="openNameModal()">✏️ ដូរឈ្មោះ</button>
+            <button class="btn-action" onclick="fitAllMembers()">🗺️ ទាំងអស់</button>
+        </div>
     </div>
 
+    <div class="mk-toast" id="mkToast"></div>
     <div id="liveMap"></div>
     <div class="members-bar" id="membersBar">
         <div class="member-chip">⏳ កំពុងរង់ចាំសញ្ញា GPS...</div>
     </div>
 
+    <!-- ✨ ផ្ទាំងដូរឈ្មោះតាម Theme Map-Khmer -->
+    <div class="mk-modal-backdrop" id="nameModal" onclick="if(event.target===this)closeNameModal()">
+        <div class="mk-modal-card">
+            <div class="mk-modal-header">
+                <span>✏️ ដាក់ឈ្មោះលើផែនទី</span>
+                <span class="mk-modal-badge" id="modalRoomTag">ROOM</span>
+            </div>
+            <div class="mk-modal-body">
+                <div class="mk-modal-desc">បើទុកទទេ ប្រព័ន្ធនឹងប្រើឈ្មោះស្វ័យប្រវត្តិមិនជាន់គ្នា ដើម្បីងាយស្រួលស្គាល់គ្នាពេលដើររក។</div>
+                <input type="text" class="mk-modal-input" id="nameInput" maxlength="24" placeholder="ឧ. សុខា, ដារ៉ា, រតនពិសិដ្ឋ..." onkeydown="if(event.key==='Enter')saveCustomName()" />
+                <div class="mk-modal-btns">
+                    <button class="mk-btn-cancel" onclick="closeNameModal()">បោះបង់</button>
+                    <button class="mk-btn-primary" onclick="saveCustomName()">💾 រក្សាទុក</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ✨ ផ្ទាំង Alert / Confirm តាម Theme Map-Khmer -->
+    <div class="mk-modal-backdrop" id="mkAlertModal" onclick="if(event.target===this)closeMkAlert(false)">
+        <div class="mk-modal-card" style="border-color:#f39c12;">
+            <div class="mk-modal-header">
+                <span id="mkAlertTitle">🔔 ជូនដំណឹង</span>
+                <span class="mk-modal-badge">MAP-KHMER</span>
+            </div>
+            <div class="mk-modal-body">
+                <div class="mk-modal-desc" id="mkAlertMessage" style="margin-bottom:16px;"></div>
+                <div class="mk-modal-btns" id="mkAlertBtns"></div>
+            </div>
+        </div>
+    </div>
+
     <script>
-        // ✅ Link Firebase Realtime Database របស់អ្នក (បានដាក់ស្រេច)
         const FIREBASE_DB_URL = "https://map-khmer-live-default-rtdb.asia-southeast1.firebasedatabase.app";
 
         const params = new URLSearchParams(window.location.search);
         const ROOM_ID = (params.get('room') || 'demo_room').replace(/[^a-zA-Z0-9_-]/g, '');
-        const MY_ID = localStorage.getItem('mk_live_uid') || ('u_' + Math.random().toString(36).slice(2, 8));
-        localStorage.setItem('mk_live_uid', MY_ID);
+        document.getElementById('modalRoomTag').innerText = ROOM_ID;
 
-        let MY_NAME = localStorage.getItem('mk_live_uname') || '';
+        const MY_ID = sessionStorage.getItem('mk_live_tab_uid') ||
+            ('u_' + Math.random().toString(36).slice(2, 6) + '_' + Date.now().toString(36).slice(-3));
+        sessionStorage.setItem('mk_live_tab_uid', MY_ID);
+
+        const shortTag = MY_ID.replace(/^u_/, '').toUpperCase().slice(-4);
+        const AUTO_NAME = `អ្នកប្រើ #${shortTag}`;
+
+        let MY_NAME = (localStorage.getItem('mk_live_uname') || '').trim();
         if (!MY_NAME) {
-            MY_NAME = prompt('សូមដាក់ឈ្មោះរបស់អ្នក (ដើម្បីឱ្យមិត្តភក្តិស្គាល់លើផែនទី):', 'មិត្តភក្តិ') || 'មិត្តភក្តិ';
-            localStorage.setItem('mk_live_uname', MY_NAME.trim());
+            MY_NAME = AUTO_NAME;
+            localStorage.setItem('mk_live_uname', MY_NAME);
+        }
+
+        let _mkToastTimer = null;
+        function showMkToast(msg) {
+            const el = document.getElementById('mkToast');
+            if (!el) return;
+            el.innerText = msg;
+            el.style.display = 'block';
+            clearTimeout(_mkToastTimer);
+            _mkToastTimer = setTimeout(() => { el.style.display = 'none'; }, 2400);
+        }
+
+        let _mkAlertResolver = null;
+        function showMkConfirm(title, message, okLabel = 'យល់ព្រម', isDanger = false) {
+            return new Promise((resolve) => {
+                _mkAlertResolver = resolve;
+                document.getElementById('mkAlertTitle').innerText = title;
+                document.getElementById('mkAlertMessage').innerText = message;
+                const btns = document.getElementById('mkAlertBtns');
+                btns.innerHTML = `
+                    <button class="mk-btn-cancel" onclick="closeMkAlert(false)">បោះបង់</button>
+                    <button class="${isDanger ? 'mk-btn-danger' : 'mk-btn-primary'}" onclick="closeMkAlert(true)">${okLabel}</button>
+                `;
+                document.getElementById('mkAlertModal').style.display = 'flex';
+            });
+        }
+        function closeMkAlert(result) {
+            document.getElementById('mkAlertModal').style.display = 'none';
+            if (_mkAlertResolver) {
+                const fn = _mkAlertResolver;
+                _mkAlertResolver = null;
+                fn(result);
+            }
+        }
+
+        function openNameModal() {
+            const input = document.getElementById('nameInput');
+            input.value = MY_NAME.startsWith('អ្នកប្រើ #') ? '' : MY_NAME;
+            document.getElementById('nameModal').style.display = 'flex';
+            setTimeout(() => input.focus(), 60);
+        }
+
+        function closeNameModal() {
+            document.getElementById('nameModal').style.display = 'none';
+        }
+
+        function saveCustomName() {
+            const val = (document.getElementById('nameInput').value || '').trim();
+            MY_NAME = val || AUTO_NAME;
+            localStorage.setItem('mk_live_uname', MY_NAME);
+            closeNameModal();
+            showMkToast(`✅ បានរក្សាឈ្មោះ៖ ${MY_NAME}`);
+            if (hasMyGps) pushMyGpsToFirebase();
+            fetchAllMembersFromFirebase();
         }
 
         let myLat = 11.5564, myLon = 104.9282, mySpeed = 0, hasMyGps = false;
@@ -84,7 +347,6 @@
             return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
         }
 
-        // ១. ចាប់ GPS របស់អ្នកបើក Link ហើយបាញ់ឡើង Firebase ដូចគ្នា (ឱ្យគ្រប់គ្នាឃើញរំកិលទៅវិញទៅមក)
         if (navigator.geolocation) {
             navigator.geolocation.watchPosition((pos) => {
                 myLat = pos.coords.latitude;
@@ -95,7 +357,7 @@
                     pushMyGpsToFirebase();
                 }
             }, () => {
-                document.getElementById('roomStatus').innerText = '⚠️ សូមបើក GPS ដើម្បីឱ្យគេឃើញទីតាំងអ្នក';
+                document.getElementById('roomStatus').innerText = `បន្ទប់៖ ${ROOM_ID} • ${MY_NAME} (រង់ចាំ GPS)`;
             }, { enableHighAccuracy: true, maximumAge: 1500 });
         }
 
@@ -118,7 +380,6 @@
             } catch (e) {}
         }
 
-        // ២. ទាញទីតាំងមនុស្សទាំងអស់ក្នុងបន្ទប់រៀងរាល់ 2.5 វិនាទីម្ដង
         async function fetchAllMembersFromFirebase() {
             try {
                 const res = await fetch(`${FIREBASE_DB_URL}/rooms/${ROOM_ID}.json`);
@@ -138,10 +399,11 @@
                 pinsSource.clear();
                 bar.innerHTML = '';
 
+                const seenCoords = {};
                 let activeCount = 0;
+
                 Object.keys(data).forEach(uid => {
                     const u = data[uid];
-                    // បង្ហាញតែអ្នកដែល Online ក្នុងរយៈពេល ៥ នាទីចុងក្រោយ
                     if (!u || !u.lat || !u.lon || (now - (u.ts || 0)) > 300000) return;
                     activeCount++;
                     allMembersData[uid] = u;
@@ -150,8 +412,18 @@
                     const isHost = (u.role === 'host');
                     const color = isMe ? '#10ac84' : (isHost ? '#0984e3' : '#e67e22');
                     const icon = isHost ? '🚗' : (isMe ? '🟢' : '👤');
+                    const labelName = (u.name && u.name.trim()) ? u.name.trim() : `អ្នកប្រើ #${uid.slice(-4).toUpperCase()}`;
 
-                    const feat = new ol.Feature(new ol.geom.Point(ol.proj.fromLonLat([u.lon, u.lat])));
+                    let lat = parseFloat(u.lat);
+                    let lon = parseFloat(u.lon);
+                    const keyCoord = lat.toFixed(5) + ',' + lon.toFixed(5);
+                    const dupIdx = seenCoords[keyCoord] || 0;
+                    seenCoords[keyCoord] = dupIdx + 1;
+                    if (dupIdx > 0) {
+                        lon += dupIdx * 0.000045;
+                    }
+
+                    const feat = new ol.Feature(new ol.geom.Point(ol.proj.fromLonLat([lon, lat])));
                     feat.setStyle(new ol.style.Style({
                         image: new ol.style.Circle({
                             radius: isMe ? 11 : 10,
@@ -159,7 +431,7 @@
                             stroke: new ol.style.Stroke({ color: '#ffffff', width: 3 })
                         }),
                         text: new ol.style.Text({
-                            text: `${icon} ${u.name}${u.speed >= 4 ? ` (${u.speed} km/h)` : ''}`,
+                            text: `${icon} ${labelName}${u.speed >= 4 ? ` (${u.speed} km/h)` : ''}`,
                             offsetY: -20,
                             font: 'bold 12px "Kantumruy Pro", sans-serif',
                             fill: new ol.style.Fill({ color: '#1e272e' }),
@@ -177,9 +449,9 @@
                     const chip = document.createElement('div');
                     chip.className = 'member-chip';
                     chip.style.borderColor = color;
-                    chip.innerHTML = `${icon} ${u.name} <small>${distTxt}${u.eta ? ' • ' + u.eta : ''}</small>`;
+                    chip.innerHTML = `${icon} ${labelName} <small>${distTxt}${u.eta ? ' • ' + u.eta : ''}</small>`;
                     chip.onclick = () => {
-                        olView.animate({ center: ol.proj.fromLonLat([u.lon, u.lat]), zoom: 17, duration: 400 });
+                        olView.animate({ center: ol.proj.fromLonLat([lon, lat]), zoom: 17, duration: 400 });
                     };
                     bar.appendChild(chip);
                 });
@@ -188,7 +460,7 @@
                     bar.innerHTML = '<div class="member-chip">⏳ កំពុងរង់ចាំសញ្ញា GPS...</div>';
                 }
 
-                document.getElementById('roomStatus').innerText = `បន្ទប់៖ ${ROOM_ID} • កំពុង Online ${activeCount} នាក់`;
+                document.getElementById('roomStatus').innerText = `បន្ទប់៖ ${ROOM_ID} • Online ${activeCount} នាក់ • ${MY_NAME}`;
                 if (!hasFittedOnce && activeCount > 0) {
                     hasFittedOnce = true;
                     fitAllMembers();
@@ -204,6 +476,9 @@
                 olView.fit(pinsSource.getExtent(), { padding: [60, 60, 60, 60], duration: 500, maxZoom: 17 });
             }
         }
+
+        // អនុញ្ញាតឱ្យ index.html ឬ script ផ្សេងហៅផ្ទាំងស្អាតជំនួស confirm()
+        window.mkConfirmLiveRoom = showMkConfirm;
 
         setInterval(fetchAllMembersFromFirebase, 2500);
         setInterval(pushMyGpsToFirebase, 3000);
