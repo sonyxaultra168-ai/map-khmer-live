@@ -6,7 +6,7 @@
     <title>Map-Khmer • Live GPS រួមគ្នា</title>
     <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@v10.3.1/ol.css" />
-    <script src="https://cdn.jsdelivr.net/npm/ol@v10.3.1/dist/ol.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ol@v10.3.1/ol.js"></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Kantumruy Pro', sans-serif; -webkit-tap-highlight-color: transparent; }
         html, body {
@@ -179,6 +179,17 @@
             z-index: 100002;
             white-space: nowrap;
         }
+        #roomClosedBanner {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 35, 30, 0.72);
+            backdrop-filter: blur(5px);
+            z-index: 100005;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
     </style>
 </head>
 <body>
@@ -198,6 +209,22 @@
     <div id="liveMap"></div>
     <div class="members-bar" id="membersBar">
         <div class="member-chip">⏳ កំពុងរង់ចាំសញ្ញា GPS...</div>
+    </div>
+
+    <!-- ផ្ទាំងជូនដំណឹងពេលម្ចាស់ Map-Khmer បិទ Live -->
+    <div id="roomClosedBanner">
+        <div class="mk-modal-card" style="border-color:#e74c3c; text-align:center;">
+            <div class="mk-modal-header" style="background:linear-gradient(135deg,#c0392b,#e74c3c);">
+                <span>⏹️ Live GPS ត្រូវបានបិទហើយ</span>
+                <span class="mk-modal-badge">ENDED</span>
+            </div>
+            <div class="mk-modal-body">
+                <div class="mk-modal-desc" style="margin-bottom:0;">
+                    ម្ចាស់បន្ទប់ Map-Khmer បានបញ្ឈប់ការចែករំលែក Live GPS ហើយ។<br>
+                    Link នេះឈប់ដំណើរការទៀតហើយ សូមសុំ Link ថ្មីប្រសិនបើត្រូវការមើលម្ដងទៀត។
+                </div>
+            </div>
+        </div>
     </div>
 
     <div class="mk-modal-backdrop" id="nameModal" onclick="if(event.target===this)closeNameModal()">
@@ -258,6 +285,9 @@
         let lastPushMs = 0;
         let allMembersData = {};
         let hasFittedOnce = false;
+        let isRoomActiveConfirmed = false;
+        let isRoomClosed = false;
+        let geoWatchId = null;
 
         let _mkToastTimer = null;
         function showMkToast(msg) {
@@ -269,7 +299,36 @@
             _mkToastTimer = setTimeout(() => { el.style.display = 'none'; }, 2400);
         }
 
+        function shutdownClosedRoom() {
+            if (isRoomClosed) return;
+            isRoomClosed = true;
+            isRoomActiveConfirmed = false;
+            clearInterval(fetchIntervalId);
+            clearInterval(pushIntervalId);
+            if (geoWatchId !== null && navigator.geolocation) {
+                try { navigator.geolocation.clearWatch(geoWatchId); } catch (e) {}
+            }
+            pinsSource.clear();
+            document.getElementById('roomStatus').innerText = `⏹️ បានបិទ • ${ROOM_ID}`;
+            document.getElementById('membersBar').innerHTML = '<div class="member-chip" style="border-color:#e74c3c; color:#c0392b;">⏹️ ម្ចាស់បន្ទប់បានបិទ Live GPS ហើយ</div>';
+            document.getElementById('roomClosedBanner').style.display = 'flex';
+        }
+
+        // 🚪 លុបខ្លួនឯងចេញពី Firebase ភ្លាមៗពេលខ្វែង Tab ឬបិទ Browser
+        function leaveRoomImmediately() {
+            if (isRoomClosed || !isRoomActiveConfirmed) return;
+            try {
+                fetch(`${FIREBASE_DB_URL}/rooms/${ROOM_ID}/${MY_ID}.json`, {
+                    method: 'DELETE',
+                    keepalive: true
+                }).catch(() => {});
+            } catch (e) {}
+        }
+        window.addEventListener('pagehide', leaveRoomImmediately);
+        window.addEventListener('beforeunload', leaveRoomImmediately);
+
         function openNameModal() {
+            if (isRoomClosed) return;
             const modal = document.getElementById('nameModal');
             const input = document.getElementById('nameInput');
             if (!modal || !input) return;
@@ -284,6 +343,7 @@
         }
 
         async function saveCustomName() {
+            if (isRoomClosed) return;
             const input = document.getElementById('nameInput');
             const cleaned = String((input && input.value) || '').replace(/\s+/g, ' ').trim().slice(0, 24);
             MY_NAME = cleaned || AUTO_NAME;
@@ -295,6 +355,7 @@
         }
 
         function openSelectedInGoogleMaps() {
+            if (isRoomClosed) return;
             const target = allMembersData[selectedUid] || allMembersData['host_me'] || Object.values(allMembersData)[0];
             if (!target || !target.lat || !target.lon) {
                 showMkToast('⚠️ មិនទាន់មានទីតាំងសម្រាប់នាំផ្លូវទេ');
@@ -327,6 +388,7 @@
         });
 
         map.on('singleclick', function(evt) {
+            if (isRoomClosed) return;
             const feat = map.forEachFeatureAtPixel(evt.pixel, f => f);
             if (feat && feat.get('uid')) {
                 selectedUid = feat.get('uid');
@@ -345,20 +407,24 @@
         }
 
         if (navigator.geolocation) {
-            navigator.geolocation.watchPosition((pos) => {
+            geoWatchId = navigator.geolocation.watchPosition((pos) => {
+                if (isRoomClosed) return;
                 myLat = pos.coords.latitude;
                 myLon = pos.coords.longitude;
                 mySpeed = Math.max(0, Math.round((pos.coords.speed || 0) * 3.6));
                 hasMyGps = true;
-                if (Date.now() - lastPushMs >= 2000) {
+                if (isRoomActiveConfirmed && Date.now() - lastPushMs >= 2000) {
                     pushMyGpsToFirebase();
                 }
             }, () => {
-                document.getElementById('roomStatus').innerText = `⚠️ រង់ចាំ GPS • ${ROOM_ID}`;
+                if (!isRoomClosed) {
+                    document.getElementById('roomStatus').innerText = `⚠️ រង់ចាំ GPS • ${ROOM_ID}`;
+                }
             }, { enableHighAccuracy: true, maximumAge: 1500 });
         }
 
         async function pushMyGpsToFirebase(forceNameOnly = false) {
+            if (isRoomClosed || !isRoomActiveConfirmed) return;
             if (!hasMyGps && !forceNameOnly) return;
             lastPushMs = Date.now();
             try {
@@ -378,26 +444,28 @@
         }
 
         function focusMember(uid, lon, lat) {
+            if (isRoomClosed) return;
             selectedUid = uid;
             olView.animate({ center: ol.proj.fromLonLat([lon, lat]), zoom: 17, duration: 350 });
             fetchAllMembersFromFirebase();
         }
 
         async function fetchAllMembersFromFirebase() {
+            if (isRoomClosed) return;
             try {
                 const res = await fetch(`${FIREBASE_DB_URL}/rooms/${ROOM_ID}.json`);
                 if (!res.ok) return;
                 const data = await res.json();
-                const bar = document.getElementById('membersBar');
+                const now = Date.now();
 
-                if (!data || typeof data !== 'object') {
-                    pinsSource.clear();
-                    bar.innerHTML = '<div class="member-chip">⏳ មិនទាន់មានសញ្ញា GPS ក្នុងបន្ទប់នេះទេ</div>';
-                    document.getElementById('roomStatus').innerText = `🟢 0 នាក់ • ${ROOM_ID}`;
+                // ⏹️ បើបន្ទប់ត្រូវបានលុប ឬ Host (host_me) បានបិទ Live ➔ បញ្ឈប់ Link នេះភ្លាមៗ!
+                if (!data || typeof data !== 'object' || !data.host_me || (now - (data.host_me.ts || 0)) > 25000) {
+                    shutdownClosedRoom();
                     return;
                 }
 
-                const now = Date.now();
+                isRoomActiveConfirmed = true;
+                const bar = document.getElementById('membersBar');
                 allMembersData = {};
                 pinsSource.clear();
                 bar.innerHTML = '';
@@ -407,7 +475,8 @@
 
                 Object.keys(data).forEach(uid => {
                     const u = data[uid];
-                    if (!u || !u.lat || !u.lon || (now - (u.ts || 0)) > 300000) return;
+                    // ⏱️ កាត់អ្នកដែលបិទ Tab/ដាច់សញ្ញាលើស ១២ វិនាទីចេញភ្លាមៗ
+                    if (!u || !u.lat || !u.lon || (now - (u.ts || 0)) > 12000) return;
                     activeCount++;
                     allMembersData[uid] = u;
 
@@ -478,6 +547,7 @@
         }
 
         function fitAllMembers() {
+            if (isRoomClosed) return;
             const feats = pinsSource.getFeatures();
             if (feats.length === 1) {
                 olView.animate({ center: feats[0].getGeometry().getCoordinates(), zoom: 16.5, duration: 400 });
@@ -487,8 +557,8 @@
         }
 
         window.addEventListener('resize', () => { try { map.updateSize(); } catch (e) {} });
-        setInterval(fetchAllMembersFromFirebase, 2500);
-        setInterval(pushMyGpsToFirebase, 3000);
+        const fetchIntervalId = setInterval(fetchAllMembersFromFirebase, 2500);
+        const pushIntervalId = setInterval(pushMyGpsToFirebase, 3000);
         fetchAllMembersFromFirebase();
     </script>
 </body>
