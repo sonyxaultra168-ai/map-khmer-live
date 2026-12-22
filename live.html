@@ -2,14 +2,22 @@
 <html lang="km">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Map-Khmer • Live GPS រួមគ្នា</title>
     <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@v10.3.1/ol.css" />
     <script src="https://cdn.jsdelivr.net/npm/ol@v10.3.1/dist/ol.js"></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Kantumruy Pro', sans-serif; -webkit-tap-highlight-color: transparent; }
-        body { width: 100vw; height: 100vh; overflow: hidden; display: flex; flex-direction: column; background: #ecf5f0; }
+        html, body {
+            width: 100%;
+            height: 100%;
+            height: 100dvh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            background: #ecf5f0;
+        }
 
         .top-bar {
             background: linear-gradient(135deg, #00695C 0%, #10ac84 62%, #f39c12 100%);
@@ -21,19 +29,23 @@
             gap: 8px;
             flex-wrap: wrap;
             z-index: 20;
+            flex-shrink: 0;
             box-shadow: 0 3px 12px rgba(0, 105, 92, 0.32);
         }
         .top-actions { display: flex; gap: 6px; flex-shrink: 0; }
-        #liveMap { flex: 1; width: 100%; }
+        #liveMap { flex: 1; min-height: 0; width: 100%; }
 
         .members-bar {
             background: #ffffff;
-            padding: 8px 10px;
+            padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
             display: flex;
             gap: 8px;
             overflow-x: auto;
             border-top: 2px solid #10ac84;
-            z-index: 20;
+            z-index: 50;
+            min-height: 64px;
+            flex-shrink: 0;
+            align-items: center;
         }
         .member-chip {
             background: #f2fbf6;
@@ -62,9 +74,9 @@
             background: rgba(255, 255, 255, 0.24);
             border: 1.5px solid rgba(255, 255, 255, 0.85);
             color: #fff;
-            padding: 6px 10px;
+            padding: 6px 9px;
             border-radius: 9px;
-            font-size: 12px;
+            font-size: 11.5px;
             font-weight: 700;
             cursor: pointer;
             white-space: nowrap;
@@ -171,6 +183,7 @@
         </div>
         <div class="top-actions">
             <button type="button" class="btn-action" onclick="openNameModal()">✏️ ដូរឈ្មោះ</button>
+            <button type="button" class="btn-action" onclick="openSelectedInGoogleMaps()">🧭 នាំផ្លូវ</button>
             <button type="button" class="btn-action" onclick="fitAllMembers()">🗺️ ទាំងអស់</button>
         </div>
     </div>
@@ -205,7 +218,6 @@
         const ROOM_ID = (params.get('room') || 'demo_room').replace(/[^a-zA-Z0-9_-]/g, '');
         document.getElementById('modalRoomTag').innerText = ROOM_ID;
 
-        // ✅ ID ថេរតាម Device (ចុច Link ដដែលៗច្រើនដង មិនបង្កើតមនុស្សថ្មីទេ)
         function getDeviceId() {
             const key = 'mk_live_device_uid';
             let uid = '';
@@ -274,6 +286,16 @@
             showMkToast(`✅ ឈ្មោះបច្ចុប្បន្ន៖ ${MY_NAME}`);
             await pushMyGpsToFirebase(true);
             fetchAllMembersFromFirebase();
+        }
+
+        function openSelectedInGoogleMaps() {
+            const target = allMembersData[selectedUid] || allMembersData['host_me'] || Object.values(allMembersData)[0];
+            if (!target || !target.lat || !target.lon) {
+                showMkToast('⚠️ មិនទាន់មានទីតាំងសម្រាប់នាំផ្លូវទេ');
+                return;
+            }
+            const url = `https://www.google.com/maps/dir/?api=1&destination=${target.lat},${target.lon}&travelmode=driving`;
+            window.open(url, '_blank');
         }
 
         const olView = new ol.View({
@@ -458,6 +480,7 @@
             }
         }
 
+        window.addEventListener('resize', () => { try { map.updateSize(); } catch (e) {} });
         setInterval(fetchAllMembersFromFirebase, 2500);
         setInterval(pushMyGpsToFirebase, 3000);
         fetchAllMembersFromFirebase();
