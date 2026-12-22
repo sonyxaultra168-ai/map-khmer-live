@@ -6,7 +6,7 @@
     <title>Map-Khmer • Live GPS រួមគ្នា</title>
     <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@v10.3.1/ol.css" />
-    <script src="https://cdn.jsdelivr.net/npm/ol@v10.3.1/ol.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ol@v10.3.1/dist/ol.js"></script>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Kantumruy Pro', sans-serif; -webkit-tap-highlight-color: transparent; }
         html, body {
@@ -38,7 +38,7 @@
             gap: 8px;
         }
         .top-actions { display: flex; gap: 6px; }
-        #liveMap { flex: 1; min-height: 0; width: 100%; }
+        #liveMap { flex: 1; min-height: 0; width: 100%; position: relative; }
 
         .members-bar {
             background: #ffffff;
@@ -245,7 +245,7 @@
 
     <script>
         const FIREBASE_DB_URL = "https://map-khmer-live-default-rtdb.asia-southeast1.firebasedatabase.app";
-        const OFFLINE_TIMEOUT_MS = 12000; // 12 វិនាទី (ខ្វែងចោលបាត់ភ្លាម មានសេវាវិញភ្ជាប់អូតូ)
+        const OFFLINE_TIMEOUT_MS = 12000;
 
         const params = new URLSearchParams(window.location.search);
         const ROOM_ID = (params.get('room') || 'demo_room').replace(/[^a-zA-Z0-9_-]/g, '');
@@ -260,7 +260,7 @@
                     navigator.userAgent || '',
                     screen.width || '',
                     screen.height || '',
-                    Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+                    (Intl && Intl.DateTimeFormat ? Intl.DateTimeFormat().resolvedOptions().timeZone : '') || ''
                 ].join('|');
                 let h = 2166136261;
                 for (let i = 0; i < raw.length; i++) {
@@ -291,6 +291,10 @@
         let fetchIntervalId = null;
         let pushIntervalId = null;
 
+        let olView = null;
+        let pinsSource = null;
+        let map = null;
+
         let _mkToastTimer = null;
         function showMkToast(msg) {
             const el = document.getElementById('mkToast');
@@ -299,6 +303,48 @@
             el.style.display = 'block';
             clearTimeout(_mkToastTimer);
             _mkToastTimer = setTimeout(() => { el.style.display = 'none'; }, 2400);
+        }
+
+        function initOpenLayersMap() {
+            if (typeof ol === 'undefined') {
+                const s = document.createElement('script');
+                s.src = 'https://unpkg.com/ol@10.3.1/dist/ol.js';
+                s.onload = initOpenLayersMap;
+                document.head.appendChild(s);
+                return;
+            }
+            olView = new ol.View({
+                center: ol.proj.fromLonLat([myLon, myLat]),
+                zoom: 15
+            });
+            pinsSource = new ol.source.Vector();
+            map = new ol.Map({
+                target: 'liveMap',
+                view: olView,
+                controls: [],
+                layers: [
+                    new ol.layer.Tile({
+                        source: new ol.source.XYZ({
+                            url: 'https://mt{0-3}.google.com/vt/lyrs=m&hl=km&gl=KH&x={x}&y={y}&z={z}&scale=2',
+                            tilePixelRatio: 2,
+                            crossOrigin: null
+                        })
+                    }),
+                    new ol.layer.Vector({ source: pinsSource, zIndex: 50 })
+                ]
+            });
+
+            map.on('singleclick', function(evt) {
+                if (isRoomClosed) return;
+                const feat = map.forEachFeatureAtPixel(evt.pixel, f => f);
+                if (feat && feat.get('uid')) {
+                    selectedUid = feat.get('uid');
+                    fetchAllMembersFromFirebase();
+                }
+            });
+
+            window.addEventListener('resize', () => { try { map.updateSize(); } catch (e) {} });
+            fetchAllMembersFromFirebase();
         }
 
         function shutdownClosedRoom() {
@@ -310,13 +356,12 @@
             if (geoWatchId !== null && navigator.geolocation) {
                 try { navigator.geolocation.clearWatch(geoWatchId); } catch (e) {}
             }
-            pinsSource.clear();
+            if (pinsSource) pinsSource.clear();
             document.getElementById('roomStatus').innerText = `⏹️ បានបិទ • ${ROOM_ID}`;
             document.getElementById('membersBar').innerHTML = '<div class="member-chip" style="border-color:#e74c3c; color:#c0392b;">⏹️ ម្ចាស់បន្ទប់បានបិទ Live GPS ហើយ</div>';
             document.getElementById('roomClosedBanner').style.display = 'flex';
         }
 
-        // 🚪 លុបខ្លួនឯងចេញពី Firebase ភ្លាមៗពេលខ្វែង Tab ឬបិទ Browser
         function leaveRoomImmediately() {
             if (isRoomClosed || !isRoomActiveConfirmed) return;
             try {
@@ -367,44 +412,13 @@
             window.open(url, '_blank');
         }
 
-        const olView = new ol.View({
-            center: ol.proj.fromLonLat([myLon, myLat]),
-            zoom: 15
-        });
-
-        const pinsSource = new ol.source.Vector();
-        const map = new ol.Map({
-            target: 'liveMap',
-            view: olView,
-            controls: [],
-            layers: [
-                new ol.layer.Tile({
-                    source: new ol.source.XYZ({
-                        url: 'https://mt{0-3}.google.com/vt/lyrs=m&hl=km&gl=KH&x={x}&y={y}&z={z}&scale=2',
-                        tilePixelRatio: 2,
-                        crossOrigin: null
-                    })
-                }),
-                new ol.layer.Vector({ source: pinsSource, zIndex: 50 })
-            ]
-        });
-
-        map.on('singleclick', function(evt) {
-            if (isRoomClosed) return;
-            const feat = map.forEachFeatureAtPixel(evt.pixel, f => f);
-            if (feat && feat.get('uid')) {
-                selectedUid = feat.get('uid');
-                fetchAllMembersFromFirebase();
-            }
-        });
-
         function calcMeters(lat1, lon1, lat2, lon2) {
             const R = 6371000;
             const dLat = (lat2 - lat1) * Math.PI / 180;
             const dLon = (lon2 - lon1) * Math.PI / 180;
-            const a = Math.sin(dLat / 2) ** 2 +
+            const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
                       Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-                      Math.sin(dLon / 2) ** 2;
+                      Math.sin(dLon / 2) * Math.sin(dLon / 2);
             return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
         }
 
@@ -442,7 +456,7 @@
         }
 
         function focusMember(uid, lon, lat) {
-            if (isRoomClosed) return;
+            if (isRoomClosed || !olView) return;
             selectedUid = uid;
             olView.animate({ center: ol.proj.fromLonLat([lon, lat]), zoom: 17, duration: 350 });
             fetchAllMembersFromFirebase();
@@ -451,14 +465,13 @@
         async function fetchAllMembersFromFirebase() {
             if (isRoomClosed) return;
             try {
-                const res = await fetch(`${FIREBASE_DB_URL}/rooms/${ROOM_ID}.json`);
+                const res = await fetch(`${FIREBASE_DB_URL}/rooms/${ROOM_ID}.json?t=${Date.now()}`);
                 if (!res.ok) {
                     document.getElementById('roomStatus').innerText = `📡 កំពុងភ្ជាប់ឡើងវិញ...`;
                     return;
                 }
                 const data = await res.json();
 
-                // ⏹️ បើម្ចាស់ Map-Khmer ចុច «⏹️ បិទ Live» (លុបបន្ទប់ = null ឬគ្មាន host_me) ➔ បិទ Link ភ្លាម!
                 if (!data || typeof data !== 'object' || !data.host_me) {
                     shutdownClosedRoom();
                     return;
@@ -468,7 +481,7 @@
                 const now = Date.now();
                 const bar = document.getElementById('membersBar');
                 allMembersData = {};
-                pinsSource.clear();
+                if (pinsSource) pinsSource.clear();
                 bar.innerHTML = '';
 
                 const seenCoords = {};
@@ -477,7 +490,6 @@
                 Object.keys(data).forEach(uid => {
                     const u = data[uid];
                     if (!u || !u.lat || !u.lon) return;
-                    // Host ត្រូវបង្ហាញជានិច្ច (ទោះដាច់សេវាមួយភ្លែត) ឯមិត្តភក្តិកាត់ចោលបើដាច់លើស 30 វិនាទី
                     if (uid !== 'host_me' && (now - (u.ts || 0)) > OFFLINE_TIMEOUT_MS) return;
 
                     activeCount++;
@@ -497,19 +509,22 @@
                     seenCoords[keyCoord] = dupIdx + 1;
                     if (dupIdx > 0) lon += dupIdx * 0.000045;
 
-                    const feat = new ol.Feature({
-                        geometry: new ol.geom.Point(ol.proj.fromLonLat([lon, lat])),
-                        uid: uid
-                    });
-                    feat.setStyle([
-                        ...(isSelected ? [new ol.style.Style({
-                            image: new ol.style.Circle({
-                                radius: 19,
-                                fill: new ol.style.Fill({ color: 'rgba(230, 126, 34, 0.22)' }),
-                                stroke: new ol.style.Stroke({ color: '#e67e22', width: 2.5 })
-                            })
-                        })] : []),
-                        new ol.style.Style({
+                    if (pinsSource && typeof ol !== 'undefined') {
+                        const feat = new ol.Feature({
+                            geometry: new ol.geom.Point(ol.proj.fromLonLat([lon, lat])),
+                            uid: uid
+                        });
+                        const styles = [];
+                        if (isSelected) {
+                            styles.push(new ol.style.Style({
+                                image: new ol.style.Circle({
+                                    radius: 19,
+                                    fill: new ol.style.Fill({ color: 'rgba(230, 126, 34, 0.22)' }),
+                                    stroke: new ol.style.Stroke({ color: '#e67e22', width: 2.5 })
+                                })
+                            }));
+                        }
+                        styles.push(new ol.style.Style({
                             image: new ol.style.Circle({
                                 radius: isSelected ? 13 : 10,
                                 fill: new ol.style.Fill({ color: color }),
@@ -522,9 +537,10 @@
                                 fill: new ol.style.Fill({ color: isSelected ? '#8d4004' : '#1e272e' }),
                                 stroke: new ol.style.Stroke({ color: '#ffffff', width: 4 })
                             })
-                        })
-                    ]);
-                    pinsSource.addFeature(feat);
+                        }));
+                        feat.setStyle(styles);
+                        pinsSource.addFeature(feat);
+                    }
 
                     let distTxt = isMe ? 'ទីតាំងរបស់អ្នក' : '';
                     if (!isMe && hasMyGps) {
@@ -552,7 +568,7 @@
         }
 
         function fitAllMembers() {
-            if (isRoomClosed) return;
+            if (isRoomClosed || !pinsSource || !olView) return;
             const feats = pinsSource.getFeatures();
             if (feats.length === 1) {
                 olView.animate({ center: feats[0].getGeometry().getCoordinates(), zoom: 16.5, duration: 400 });
@@ -561,10 +577,11 @@
             }
         }
 
-        window.addEventListener('resize', () => { try { map.updateSize(); } catch (e) {} });
-        fetchIntervalId = setInterval(fetchAllMembersFromFirebase, 2500);
-        pushIntervalId = setInterval(pushMyGpsToFirebase, 3000);
-        fetchAllMembersFromFirebase();
+        window.addEventListener('DOMContentLoaded', () => {
+            initOpenLayersMap();
+            fetchIntervalId = setInterval(fetchAllMembersFromFirebase, 2500);
+            pushIntervalId = setInterval(pushMyGpsToFirebase, 3000);
+        });
     </script>
 </body>
 </html>
